@@ -24,6 +24,8 @@ const env = Object.fromEntries(
 const prisma = new PrismaClient({ adapter: new PrismaNeon({ connectionString: env.DATABASE_URL }) });
 
 // scenes: the scene ORDER numbers an asset appears in.
+// adopt:  the exact name of a row already in PVD1 that this entry takes over, instead
+//         of creating a near-duplicate beside it. The row keeps its id and history.
 const ASSETS = [
   // ---- Background plates. These are shared: one capture serves several scenes, which
   // is the whole reason an asset is no longer tied to a single scene.
@@ -117,6 +119,7 @@ const ASSETS = [
     name: "2D image — target types (large vs. small, 3\", bonded 3\")",
     type: "image2d",
     scenes: [2],
+    adopt: 'Target types (large vs. small, 3", bonded 3")',
     brief:
       "Photo or render comparing target sizes and formats: a large target against a small one, a plain 3-inch target, " +
       "and a 3-inch target bonded to a copper backing plate.\n\n" +
@@ -129,11 +132,15 @@ const ASSETS = [
     name: "2D animation — mean free path (REUSE from the etching module)",
     type: "video2d",
     scenes: [2],
+    adopt:
+      "Animation of mean free path (from etching module), animation of energetic ions hitting surface of target and travelling to the wafer surface.",
     brief:
       "Already exists. The script explicitly reuses the mean free path animation from the plasma etching module rather " +
       "than commissioning a new one: \"You'll remember from the plasma etching module…\"\n\n" +
       "Action is to locate the file from that module and confirm it still matches this narration, not to build it. " +
-      "If it needs re-cutting for this context, that is a much smaller job than a new animation.",
+      "If it needs re-cutting for this context, that is a much smaller job than a new animation.\n\n" +
+      "Note: this row previously covered two animations at once. The energetic-ions/billiards animation is a separate " +
+      "build and is now listed on its own.",
   },
   {
     key: "s2-throttle-loop",
@@ -223,6 +230,7 @@ const ASSETS = [
     name: "Chart — deposition rate vs. argon pressure (Al vs. Pt)",
     type: "image2d",
     scenes: [4],
+    adopt: "2D image for scene 4",
     brief:
       "The data chart behind the module's best bit of physics. Raising argon pressure from 3 to 20 millitorr LOWERS the " +
       "aluminium deposition rate but RAISES the platinum rate.\n\n" +
@@ -312,6 +320,7 @@ const ASSETS = [
     name: "2D video — sputter deposition process in the chamber",
     type: "video2d",
     scenes: [5],
+    adopt: "Sputter deposition process in chamber",
     brief:
       "Plays during the hands-on scene, where the learner runs the tool from loading the wafer through to unloading it.\n\n" +
       "Scene 5's narration is still unwritten (\"[Write the narration for this scene here]\", speaker listed as Text / AI), " +
@@ -344,9 +353,10 @@ if (!mod) {
 
 const sceneByOrder = new Map(mod.scenes.map((s) => [s.order, s]));
 const existingByKey = new Map(mod.assets.filter((a) => a.sourceKey).map((a) => [a.sourceKey, a]));
+const existingByName = new Map(mod.assets.map((a) => [a.name.trim(), a]));
 let order = Math.max(0, ...mod.assets.map((a) => a.order));
 
-const plan = { create: [], link: [], brief: [], skip: [] };
+const plan = { create: [], adopt: [], link: [], brief: [], skip: [] };
 
 for (const a of ASSETS) {
   const sourceKey = `pvd1:${a.key}`;
@@ -355,7 +365,25 @@ for (const a of ASSETS) {
     console.log(`! ${a.key}: missing scene(s) ${a.scenes.join(",")} — skipped`);
     continue;
   }
-  const found = existingByKey.get(sourceKey);
+  let found = existingByKey.get(sourceKey);
+  // Not claimed yet, but an older row says the same thing: take that one over.
+  if (!found && a.adopt) {
+    const old = existingByName.get(a.adopt.trim());
+    if (old && !String(old.sourceKey ?? "").startsWith("pvd1:")) {
+      plan.adopt.push({
+        key: a.key,
+        id: old.id,
+        from: old.name,
+        to: a.name,
+        type: a.type,
+        owner: a.owner ?? null,
+        brief: old.brief?.trim() ? null : a.brief,
+        sourceKey,
+        addLinks: sceneIds.filter((id) => !old.sceneLinks.some((l) => l.sceneId === id)),
+      });
+      continue;
+    }
+  }
   if (!found) {
     plan.create.push({ ...a, sourceKey, sceneIds });
     continue;
@@ -369,8 +397,12 @@ for (const a of ASSETS) {
 }
 
 console.log(`PVD1: ${mod.scenes.length} scenes, ${mod.assets.length} assets listed now.`);
-console.log(`Would create ${plan.create.length}, add scene links to ${plan.link.length}, fill ${plan.brief.length} briefs, leave ${plan.skip.length} alone.`);
+console.log(
+  `Would create ${plan.create.length}, take over ${plan.adopt.length} existing row(s), ` +
+    `add scene links to ${plan.link.length}, fill ${plan.brief.length} briefs, leave ${plan.skip.length} alone.`
+);
 for (const c of plan.create) console.log(`  + ${c.name}  [scenes ${c.scenes.join(", ")}]`);
+for (const a of plan.adopt) console.log(`  * "${a.from}"\n      -> "${a.to}"  [+${a.addLinks.length} scene link(s)]`);
 for (const l of plan.link) console.log(`  ~ ${l.key}: +${l.addLinks.length} scene link(s)`);
 for (const b of plan.brief) console.log(`  ~ ${b.key}: brief`);
 
@@ -393,6 +425,21 @@ for (const c of plan.create) {
       sceneLinks: { create: c.sceneIds.map((sceneId, i) => ({ sceneId, order: i })) },
     },
   });
+}
+for (const a of plan.adopt) {
+  await prisma.moduleAsset.update({
+    where: { id: a.id },
+    data: {
+      name: a.to,
+      type: a.type,
+      sourceKey: a.sourceKey,
+      ...(a.owner ? { owner: a.owner } : {}),
+      ...(a.brief ? { brief: a.brief } : {}),
+    },
+  });
+  if (a.addLinks.length) {
+    await prisma.sceneAsset.createMany({ data: a.addLinks.map((sceneId) => ({ sceneId, assetId: a.id })), skipDuplicates: true });
+  }
 }
 for (const l of plan.link) {
   await prisma.sceneAsset.createMany({ data: l.addLinks.map((sceneId) => ({ sceneId, assetId: l.id })), skipDuplicates: true });

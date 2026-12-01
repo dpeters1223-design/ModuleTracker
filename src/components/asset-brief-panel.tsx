@@ -147,6 +147,10 @@ function ReferenceLinks({ moduleId, asset }: { moduleId: string; asset: BriefAss
   const [error, setError] = useState("");
   const [pending, startTransition] = useTransition();
   const links = asset.references.filter((r) => !r.driveFileId);
+  // A saved link takes a few seconds to come back down from the server, so the row it
+  // will become is shown straight away. Cleared once the real one arrives.
+  const [saving, setSaving] = useState<{ url: string; text: string } | null>(null);
+  const arrived = saving ? links.some((r) => r.url === saving.url) : false;
 
   return (
     <div className="space-y-2">
@@ -178,6 +182,13 @@ function ReferenceLinks({ moduleId, asset }: { moduleId: string; asset: BriefAss
           ))}
         </ul>
       )}
+      {saving && !arrived && (
+        <p className="flex items-center gap-2 text-sm text-zinc-500">
+          <span aria-hidden>↗</span>
+          <span className="truncate">{saving.text}</span>
+          <span className="shrink-0 text-xs">saving…</span>
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <input
           className={`${inputCls} min-w-48 flex-1`}
@@ -198,17 +209,19 @@ function ReferenceLinks({ moduleId, asset }: { moduleId: string; asset: BriefAss
           disabled={pending || !url.trim()}
           onClick={() =>
             startTransition(async () => {
-              const res = await addReferenceLink(moduleId, asset.id, { url, label, kind: "reference" });
+              const submitted = url.trim();
+              const res = await addReferenceLink(moduleId, asset.id, { url: submitted, label, kind: "reference" });
               if (res.error) setError(res.error);
               else {
                 setError("");
+                setSaving({ url: submitted, text: label.trim() || submitted });
                 setUrl("");
                 setLabel("");
               }
             })
           }
         >
-          Add link
+          {pending ? "Adding…" : "Add link"}
         </button>
       </div>
       {error && (

@@ -230,8 +230,8 @@ function AssetLine({
           type="button"
           onClick={onOpenBrief}
           title={briefed ? "Open the brief" : "No brief yet — open to write one"}
-          className={`text-left text-sm underline-offset-4 hover:underline ${
-            asset.status === "in_uptale" ? "text-zinc-500" : "font-medium"
+          className={`text-left text-sm decoration-dotted decoration-zinc-400 underline-offset-4 hover:decoration-solid hover:decoration-zinc-900 dark:hover:decoration-zinc-100 ${
+            asset.status === "in_uptale" ? "text-zinc-500 underline" : "font-medium underline"
           }`}
         >
           {asset.name}
