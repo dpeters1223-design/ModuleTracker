@@ -7,6 +7,7 @@ import { ASSET_TYPE_LABELS, ASSET_TYPES, isInHand } from "@/lib/assets";
 import { fileKind, isImageMime } from "@/lib/attachments";
 import { AttachImagePanel, TaskImages, type TaskImage } from "@/components/task-images";
 import { OwnerPicker } from "@/components/owner-picker";
+import { AssetBriefPanel, type BriefReference } from "@/components/asset-brief-panel";
 import {
   addAssetsFromScenes,
   createAsset,
@@ -19,7 +20,17 @@ import {
 
 /** A media-library item linked to this asset (via its Asset field on the item). */
 export type LinkedMedia = { id: string; name: string; mimeType: string | null; hasFile: boolean; url: string | null };
-export type AssetRow = AssetInput & { id: string; images: TaskImage[]; media: LinkedMedia[] };
+export type AssetRow = AssetInput & {
+  id: string;
+  images: TaskImage[];
+  media: LinkedMedia[];
+  brief: string;
+  briefUpdatedAt: string | null;
+  briefUpdatedBy: string | null;
+  references: BriefReference[];
+  /** Per-scene notes, keyed by scene id, for the scenes this asset appears in. */
+  sceneNotes: Record<string, string | null>;
+};
 export type SceneOption = { id: string; label: string };
 
 const inputCls =
@@ -109,6 +120,11 @@ function AssetForm({
   const [errors, setErrors] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
   const set = (k: keyof AssetInput, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const toggleScene = (id: string) =>
+    setForm((f) => ({
+      ...f,
+      sceneIds: f.sceneIds.includes(id) ? f.sceneIds.filter((s) => s !== id) : [...f.sceneIds, id],
+    }));
   return (
     <form
       className="space-y-3 rounded-md border border-zinc-300 bg-zinc-50 p-4 dark:border-zinc-700 dark:bg-zinc-900/50"
@@ -146,20 +162,26 @@ function AssetForm({
           </select>
         </label>
         <label className="space-y-1 text-xs text-zinc-500">
-          Scene
-          <select className={inputCls} value={form.sceneId} onChange={(e) => set("sceneId", e.target.value)}>
-            <option value="">Not tied to a scene</option>
-            {scenes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="space-y-1 text-xs text-zinc-500">
           Who&apos;s providing it
           <OwnerPicker value={form.owner} onChange={(v) => set("owner", v)} owners={owners} />
         </label>
+        <fieldset className="space-y-1 text-xs text-zinc-500 sm:col-span-3">
+          <legend>Scenes it appears in {form.sceneIds.length === 0 && <span>— none yet</span>}</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-zinc-300 p-2 dark:border-zinc-600">
+            {scenes.length === 0 && <span>This module has no scenes yet.</span>}
+            {scenes.map((s) => (
+              <label key={s.id} className="inline-flex cursor-pointer items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={form.sceneIds.includes(s.id)}
+                  onChange={() => toggleScene(s.id)}
+                  className="h-4 w-4 cursor-pointer accent-green-700"
+                />
+                {s.label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
         <label className="space-y-1 text-xs text-zinc-500 sm:col-span-2">
           Link (optional: Drive, Box, a video…)
           <input className={inputCls} type="url" placeholder="https://" value={form.url} onChange={(e) => set("url", e.target.value)} />
@@ -186,20 +208,37 @@ function AssetForm({
 function AssetLine({
   moduleId,
   asset,
+  sceneCount,
   onEdit,
+  onOpenBrief,
 }: {
   moduleId: string;
   asset: AssetRow;
+  /** How many scenes it appears in, so a shared asset says so on the line. */
+  sceneCount: number;
   onEdit: () => void;
+  onOpenBrief: () => void;
 }) {
   const [attaching, setAttaching] = useState(false);
   const [pending, startTransition] = useTransition();
+  const briefed = Boolean(asset.brief.trim());
   return (
     <div className="flex flex-wrap items-start gap-3">
       <ReceivedCheckbox moduleId={moduleId} assetId={asset.id} name={asset.name} status={asset.status} />
       <div className="order-last min-w-0 flex-1 basis-full sm:order-none sm:basis-0">
-        <p className={`text-sm ${asset.status === "in_uptale" ? "text-zinc-500" : "font-medium"}`}>{asset.name}</p>
+        <button
+          type="button"
+          onClick={onOpenBrief}
+          title={briefed ? "Open the brief" : "No brief yet — open to write one"}
+          className={`text-left text-sm underline-offset-4 hover:underline ${
+            asset.status === "in_uptale" ? "text-zinc-500" : "font-medium"
+          }`}
+        >
+          {asset.name}
+          {!briefed && <span className="ml-2 align-middle text-[10px] font-normal tracking-wide text-amber-700 uppercase dark:text-amber-400">No brief</span>}
+        </button>
         <p className="text-xs text-zinc-500">
+          {sceneCount > 1 && <span title="Used in more than one scene">In {sceneCount} scenes · </span>}
           {[ASSET_TYPE_LABELS[asset.type as keyof typeof ASSET_TYPE_LABELS], asset.owner].filter(Boolean).join(" · ")}
           {isInHand(asset.status as AssetStatus) && (
             <>
@@ -303,16 +342,20 @@ export function AssetList({
 }) {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [briefId, setBriefId] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [note, setNote] = useState("");
 
   const inHand = assets.filter((a) => isInHand(a.status as AssetStatus)).length;
   const built = assets.filter((a) => a.status === "in_uptale").length;
+  // An asset appears under every scene it belongs to, so a shared one is listed more
+  // than once on purpose — each scene's list is what that scene needs.
   const groups = [
-    ...scenes.map((s) => ({ key: s.id, label: s.label, items: assets.filter((a) => a.sceneId === s.id) })),
-    { key: "none", label: "Not tied to a scene", items: assets.filter((a) => !a.sceneId || !scenes.some((s) => s.id === a.sceneId)) },
+    ...scenes.map((s) => ({ key: s.id, label: s.label, items: assets.filter((a) => a.sceneIds.includes(s.id)) })),
+    { key: "none", label: "Not tied to a scene", items: assets.filter((a) => !a.sceneIds.some((id) => scenes.some((s) => s.id === id))) },
   ].filter((g) => g.items.length);
-  const blank: AssetInput = { name: "", type: "image2d", sceneId: "", owner: "", status: "needed", url: "", notes: "" };
+  const blank: AssetInput = { name: "", type: "image2d", sceneIds: [], owner: "", status: "needed", url: "", notes: "" };
+  const briefAsset = assets.find((a) => a.id === briefId) ?? null;
 
   return (
     <div className="space-y-4">
@@ -405,10 +448,12 @@ export function AssetList({
                   <AssetLine
                     moduleId={moduleId}
                     asset={asset}
+                    sceneCount={asset.sceneIds.length}
                     onEdit={() => {
                       setAdding(false);
                       setEditingId(asset.id);
                     }}
+                    onOpenBrief={() => setBriefId(asset.id)}
                   />
                 )}
               </li>
@@ -416,6 +461,29 @@ export function AssetList({
           </ul>
         </section>
       ))}
+
+      {briefAsset && (
+        <AssetBriefPanel
+          moduleId={moduleId}
+          onClose={() => setBriefId(null)}
+          asset={{
+            id: briefAsset.id,
+            name: briefAsset.name,
+            type: briefAsset.type,
+            owner: briefAsset.owner,
+            status: briefAsset.status,
+            notes: briefAsset.notes,
+            brief: briefAsset.brief,
+            briefUpdatedAt: briefAsset.briefUpdatedAt,
+            briefUpdatedBy: briefAsset.briefUpdatedBy,
+            references: briefAsset.references,
+            media: briefAsset.media,
+            scenes: scenes
+              .filter((s) => briefAsset.sceneIds.includes(s.id))
+              .map((s) => ({ id: s.id, label: s.label, note: briefAsset.sceneNotes[s.id] ?? null })),
+          }}
+        />
+      )}
     </div>
   );
 }

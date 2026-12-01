@@ -37,6 +37,28 @@ export const isAllowedMime = (mime: string) => ALLOWED.has(mime);
 export const ACCEPT_ATTR = [...ALLOWED].join(",");
 
 /**
+ * Source files for an asset brief — the work itself, not a picture of it. Drive reports
+ * most of these as application/octet-stream, so there is no MIME to check: the
+ * extension is the only signal, and the stored type is forced to octet-stream so the
+ * file can only ever be downloaded, never run or rendered.
+ */
+const SOURCE_EXT = [
+  "blend", "blend1",
+  "fbx", "obj", "mtl", "glb", "gltf", "stl", "dae", "abc", "usd", "usda", "usdc", "usdz",
+  "psd", "ai", "exr", "hdr", "tif", "tiff",
+  "py", "json", "zip", "aep", "prproj", "c4d", "ma", "mb", "spp", "sbs", "sbsar",
+];
+
+export const SOURCE_MIME = "application/octet-stream";
+export const SOURCE_ACCEPT_ATTR = SOURCE_EXT.map((e) => `.${e}`).join(",");
+
+/** The extension, lowercased and without the dot, or "" if the name has none. */
+export const fileExtension = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "");
+
+/** Whether a filename may be uploaded as a brief's source file. */
+export const isAllowedSourceName = (name: string) => SOURCE_EXT.includes(fileExtension(name));
+
+/**
  * A single PUT with no resume, going through one Drive account, so a huge file is a
  * bad bet. Big enough for a module's video, small enough to fail fast and clearly.
  */

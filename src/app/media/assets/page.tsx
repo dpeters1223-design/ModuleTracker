@@ -59,7 +59,7 @@ export default async function MediaPage(props: PageProps<"/media/assets">) {
         url: true,
         notes: true,
         module: { select: { id: true, number: true, name: true } },
-        scene: { select: { order: true, title: true } },
+        sceneLinks: { select: { scene: { select: { order: true, title: true } } }, orderBy: { scene: { order: "asc" } } },
         attachments: { select: { id: true, name: true, mimeType: true }, orderBy: { addedAt: "asc" } },
       },
     }),
@@ -168,7 +168,9 @@ export default async function MediaPage(props: PageProps<"/media/assets">) {
                         {[
                           ASSET_TYPE_LABELS[a.type],
                           a.owner,
-                          a.scene ? `Scene ${a.scene.order}${a.scene.title ? `: ${a.scene.title}` : ""}` : null,
+                          a.sceneLinks.length
+                            ? a.sceneLinks.map((l) => `Scene ${l.scene.order}`).join(", ")
+                            : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}

@@ -104,7 +104,12 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
     getActivity({ moduleId: mod.id }, 10),
     prisma.moduleAsset.findMany({
       where: { moduleId: mod.id },
-      include: { attachments: { select: { id: true, name: true, mimeType: true }, orderBy: { addedAt: "asc" } } },
+      include: {
+        attachments: { select: { id: true, name: true, mimeType: true }, orderBy: { addedAt: "asc" } },
+        sceneLinks: { select: { sceneId: true, note: true } },
+        references: { orderBy: { addedAt: "asc" } },
+        briefUpdatedBy: { select: { name: true, email: true } },
+      },
       orderBy: { order: "asc" },
     }),
     listAlbums({ moduleId: mod.id }),
@@ -121,11 +126,23 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
     id: a.id,
     name: a.name,
     type: a.type,
-    sceneId: a.sceneId ?? "",
+    sceneIds: a.sceneLinks.map((l) => l.sceneId),
+    sceneNotes: Object.fromEntries(a.sceneLinks.map((l) => [l.sceneId, l.note])),
     owner: a.owner ?? "",
     status: a.status,
     url: a.url ?? "",
     notes: a.notes ?? "",
+    brief: a.brief ?? "",
+    briefUpdatedAt: a.briefUpdatedAt ? a.briefUpdatedAt.toLocaleDateString() : null,
+    briefUpdatedBy: a.briefUpdatedBy?.name ?? a.briefUpdatedBy?.email ?? null,
+    references: a.references.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      label: r.label,
+      url: r.url,
+      driveFileId: r.driveFileId,
+      isCurrent: r.isCurrent,
+    })),
     images: a.attachments,
     media: mediaByAsset
       .filter((m) => m.assetId === a.id)

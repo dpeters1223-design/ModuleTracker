@@ -11,7 +11,8 @@ import { fillAssetsFromScenes } from "@/lib/asset-fill";
 export type AssetInput = {
   name: string;
   type: string;
-  sceneId: string; // "" = not tied to a scene
+  /** Every scene this asset appears in; empty = not tied to a scene. */
+  sceneIds: string[];
   owner: string;
   status: string;
   url: string;
@@ -24,7 +25,7 @@ async function validate(moduleId: string, input: AssetInput) {
   const d = {
     name: t(input.name),
     type: t(input.type),
-    sceneId: t(input.sceneId),
+    sceneIds: Array.isArray(input.sceneIds) ? [...new Set(input.sceneIds.map(t).filter(Boolean))] : [],
     owner: t(input.owner),
     status: t(input.status),
     url: t(input.url),
@@ -38,15 +39,16 @@ async function validate(moduleId: string, input: AssetInput) {
   if (!(d.type in ASSET_TYPE_LABELS)) errors.push("Pick a type.");
   if (!(d.status in ASSET_STATUS_LABELS)) errors.push("Pick a status.");
   if (d.url && !/^https?:\/\/\S+$/i.test(d.url)) errors.push("The link must start with http:// or https://.");
-  if (d.sceneId && !(await prisma.scene.findFirst({ where: { id: d.sceneId, moduleId }, select: { id: true } }))) {
-    errors.push("That scene no longer exists.");
+  if (d.sceneIds.length) {
+    const found = await prisma.scene.findMany({ where: { id: { in: d.sceneIds }, moduleId }, select: { id: true } });
+    if (found.length !== d.sceneIds.length) errors.push("One of those scenes no longer exists.");
   }
   return {
     errors,
+    sceneIds: d.sceneIds,
     fields: {
       name: d.name,
       type: d.type as AssetType,
-      sceneId: d.sceneId || null,
       owner: d.owner || null,
       status: d.status as AssetStatus,
       url: d.url || null,
@@ -57,10 +59,17 @@ async function validate(moduleId: string, input: AssetInput) {
 
 export async function createAsset(moduleId: string, input: AssetInput): Promise<AssetResult> {
   const user = await requireUser();
-  const { errors, fields } = await validate(moduleId, input);
+  const { errors, fields, sceneIds } = await validate(moduleId, input);
   if (errors.length) return { errors };
   const last = await prisma.moduleAsset.findFirst({ where: { moduleId }, orderBy: { order: "desc" }, select: { order: true } });
-  const asset = await prisma.moduleAsset.create({ data: { moduleId, order: (last?.order ?? 0) + 1, ...fields } });
+  const asset = await prisma.moduleAsset.create({
+    data: {
+      moduleId,
+      order: (last?.order ?? 0) + 1,
+      ...fields,
+      sceneLinks: { create: sceneIds.map((sceneId, i) => ({ sceneId, order: i })) },
+    },
+  });
   await logActivity(user, {
     action: "asset.create",
     summary: `Added asset "${asset.name}" (${ASSET_TYPE_LABELS[asset.type]})`,
@@ -102,9 +111,29 @@ async function changeAsset(
 
 export async function updateAsset(moduleId: string, assetId: string, input: AssetInput): Promise<AssetResult> {
   await requireUser();
-  const { errors, fields } = await validate(moduleId, input);
+  const { errors, fields, sceneIds } = await validate(moduleId, input);
   if (errors.length) return { errors };
-  return changeAsset(moduleId, assetId, fields, "asset.update", (_, a) => `Edited asset "${a.name}"`);
+  return changeAsset(
+    moduleId,
+    assetId,
+    { ...fields, sceneLinks: { deleteMany: {}, create: sceneIds.map((sceneId, i) => ({ sceneId, order: i })) } },
+    "asset.update",
+    (_, a) => `Edited asset "${a.name}"`
+  );
+}
+
+/** The brief: the long description whoever builds this asset works from. */
+export async function saveAssetBrief(moduleId: string, assetId: string, brief: string): Promise<AssetResult> {
+  const user = await requireUser();
+  const text = typeof brief === "string" ? brief.trim() : "";
+  if (text.length > 20000) return { errors: ["That brief is too long."] };
+  return changeAsset(
+    moduleId,
+    assetId,
+    { brief: text || null, briefUpdatedAt: new Date(), briefUpdatedBy: { connect: { id: user.id } } },
+    "asset.brief",
+    (_, a) => `${text ? "Updated" : "Cleared"} the brief for "${a.name}"`
+  );
 }
 
 /** One-click status change: Needed → Requested → Received → In Uptale. */

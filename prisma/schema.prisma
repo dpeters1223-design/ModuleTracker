@@ -172,6 +172,8 @@ model User {
   featureRequests                FeatureRequest[]
   featureRequestAttachmentsAdded FeatureRequestAttachment[]
   chatMessageReactions           ChatMessageReaction[]
+  assetBriefsWritten             ModuleAsset[]              @relation("AssetBriefAuthor")
+  assetReferencesAdded           AssetReference[]
 
   @@map("users")
 }
@@ -268,7 +270,7 @@ model Scene {
 
   module        Module         @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   documentLinks DocumentLink[]
-  assets        ModuleAsset[]
+  assetLinks    SceneAsset[]
   mediaItems    MediaItem[]
 
   @@map("scenes")
@@ -583,7 +585,6 @@ model ActivityLog {
 model ModuleAsset {
   id        String      @id @default(cuid())
   moduleId  String
-  sceneId   String?
   name      String
   type      AssetType   @default(other)
   /// Who is providing or making it (free text, matched like task owners)
@@ -593,17 +594,72 @@ model ModuleAsset {
   notes     String?
   sourceKey String?
   order     Int         @default(0)
+  /// The brief: what the person building this asset needs to know. Written by the
+  /// subject-matter expert, not the producer, so it is kept apart from `notes`
+  /// (which stays a short production aside).
+  brief            String?
+  briefUpdatedAt   DateTime?
+  briefUpdatedById String?
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
 
   module          Module           @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  scene           Scene?           @relation(fields: [sceneId], references: [id], onDelete: SetNull)
+  briefUpdatedBy  User?            @relation("AssetBriefAuthor", fields: [briefUpdatedById], references: [id], onDelete: SetNull)
+  sceneLinks      SceneAsset[]
+  references      AssetReference[]
   attachments     TaskAttachment[]
   mediaItems      MediaItem[]
   dependencyNodes DependencyNode[]
 
   @@index([moduleId])
   @@map("module_assets")
+}
+
+/// An asset appears in as many scenes as it appears in — one exam table can be
+/// dressed into four of them. `note` is what differs about it in THIS scene.
+model SceneAsset {
+  sceneId String
+  assetId String
+  order   Int     @default(0)
+  note    String?
+
+  scene Scene       @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  asset ModuleAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@id([sceneId, assetId])
+  @@index([assetId])
+  @@map("scene_assets")
+}
+
+/// What a brief points at. A `reference` is an input (what it should look like);
+/// a `source` is the work itself — Tom's .blend, an .fbx, a Python script — which
+/// no browser can preview, so it is never filed in the media library.
+enum AssetReferenceKind {
+  reference
+  source
+}
+
+model AssetReference {
+  id          String             @id @default(cuid())
+  assetId     String
+  kind        AssetReferenceKind @default(reference)
+  label       String?
+  /// A link out (Drive, Box, a Sketchfab page, a paper…)
+  url         String?
+  /// Or a file the app holds in Drive, served via /api/asset-files/[id]
+  driveFileId String?
+  mimeType    String?
+  bytes       Int?
+  /// For a source file: the one an artist should open. At most one per asset.
+  isCurrent   Boolean            @default(false)
+  addedById   String?
+  addedAt     DateTime           @default(now())
+
+  asset   ModuleAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  addedBy User?       @relation(fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@index([assetId])
+  @@map("asset_references")
 }
 
 /// A chat channel: either the single always-on "team" channel (every allowlisted

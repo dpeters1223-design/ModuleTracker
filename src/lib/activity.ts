@@ -18,6 +18,7 @@ type EntityType =
   | "taskAttachment"
   | "taskComment"
   | "moduleAsset"
+  | "assetReference"
   | "documentLink"
   | "moduleVersion"
   | "changeOrder"
@@ -114,6 +115,7 @@ function model(tx: Prisma.TransactionClient, type: string) {
     taskAttachment: tx.taskAttachment,
     taskComment: tx.taskComment,
     moduleAsset: tx.moduleAsset,
+    assetReference: tx.assetReference,
     documentLink: tx.documentLink,
     moduleVersion: tx.moduleVersion,
     changeOrder: tx.changeOrder,
@@ -154,7 +156,16 @@ export async function undoActivity(actor: Actor, id: string): Promise<{ error?: 
   const kind = undoKind(entry.action);
   if (kind === "none") return { error: "An undo can't itself be undone." };
 
-  const before = entry.before as Row | null;
+  // Asset snapshots logged before an asset could appear in several scenes still carry
+  // the `sceneId` column the join table replaced, so Prisma would reject them going back in.
+  const dropSceneId = <T extends Row | null>(row: T): T => {
+    if (!row || !("sceneId" in row)) return row;
+    const { sceneId: _gone, ...rest } = row;
+    void _gone;
+    return rest as T;
+  };
+  const isAsset = entry.entityType === "moduleAsset";
+  const before = (isAsset ? dropSceneId(entry.before as Row | null) : entry.before) as Row | null;
   const after = entry.after as Row | null;
   try {
     await prisma.$transaction(async (tx) => {
@@ -217,7 +228,7 @@ export async function undoActivity(actor: Actor, id: string): Promise<{ error?: 
         await tx.module.create({ data: t.module as never });
         if (t.scenes.length) await tx.scene.createMany({ data: t.scenes as never });
         if (t.tasks.length) await tx.task.createMany({ data: t.tasks as never });
-        if (t.assets?.length) await tx.moduleAsset.createMany({ data: t.assets as never });
+        if (t.assets?.length) await tx.moduleAsset.createMany({ data: t.assets.map(dropSceneId) as never });
         if (t.taskAttachments?.length) await tx.taskAttachment.createMany({ data: t.taskAttachments as never });
         if (t.versions.length) await tx.moduleVersion.createMany({ data: t.versions as never });
         if (t.changeOrders.length) await tx.changeOrder.createMany({ data: t.changeOrders as never });
