@@ -17,6 +17,7 @@ import {
   prepareMediaUpload,
   registerMedia,
   removeMedia,
+  unlinkAssetMedia,
   updateMedia,
   type MediaInput,
 } from "./media-actions";
@@ -236,6 +237,8 @@ function Fields({
   assets,
   knownTags,
   nameOptional,
+  mediaId,
+  linkedAssetIds = [],
 }: {
   value: MediaInput;
   onChange: (v: MediaInput) => void;
@@ -243,8 +246,15 @@ function Fields({
   assets: AssetOption[];
   knownTags: string[];
   nameOptional?: boolean;
+  /** Set when editing an existing item, so its current asset links can be shown. */
+  mediaId?: string;
+  linkedAssetIds?: string[];
 }) {
   const set = <K extends keyof MediaInput>(k: K, v: MediaInput[K]) => onChange({ ...value, [k]: v });
+  const [unlinking, startUnlink] = useTransition();
+  const linked = linkedAssetIds
+    .map((id) => assets.find((a) => a.id === id))
+    .filter((a): a is AssetOption => Boolean(a));
   const assetsInModule = assets.filter((a) => a.moduleId === value.moduleId);
   const [newAssetName, setNewAssetName] = useState<string | null>(null);
   const [creatingAsset, setCreatingAsset] = useState(false);
@@ -305,7 +315,13 @@ function Fields({
             }
           }}
         >
-          <option value="">{value.moduleId ? "Link to an asset…" : "Pick a module first"}</option>
+          <option value="">
+            {!value.moduleId
+              ? "Pick a module first"
+              : linked.length
+                ? "+ Link to another asset…"
+                : "+ Link to an asset…"}
+          </option>
           {assetsInModule.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -314,6 +330,32 @@ function Fields({
           {value.moduleId && <option value={NEW_ASSET}>+ New asset…</option>}
         </select>
       </div>
+      {/* What it is already on, so "+ Link to another asset…" reads as an addition and
+          it is obvious that linking somewhere new takes nothing away. */}
+      {linked.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {linked.map((a) => (
+            <li
+              key={a.id}
+              className="flex items-center gap-1 rounded-full bg-teal-light px-2 py-0.5 text-xs text-brand dark:bg-teal/20 dark:text-teal-light"
+            >
+              <span>{a.name}</span>
+              {mediaId && (
+                <button
+                  type="button"
+                  aria-label={`Unlink from ${a.name}`}
+                  title={`Unlink from ${a.name}. The file stays in the library and on any other asset using it.`}
+                  className="font-bold opacity-60 hover:opacity-100"
+                  disabled={unlinking}
+                  onClick={() => startUnlink(async () => void (await unlinkAssetMedia(mediaId, a.id)))}
+                >
+                  ×
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {newAssetName !== null && (
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -446,7 +488,15 @@ export function MediaTile({
           ))}
         </ul>
       )}
-      <Fields value={form} onChange={setForm} modules={modules} assets={assets} knownTags={knownTags} />
+      <Fields
+        value={form}
+        onChange={setForm}
+        modules={modules}
+        assets={assets}
+        knownTags={knownTags}
+        mediaId={item.id}
+        linkedAssetIds={item.assetIds}
+      />
       <div className="flex gap-2">
         <button type="submit" className={primaryBtn} disabled={pending}>
           {pending ? "Saving…" : "Save"}
