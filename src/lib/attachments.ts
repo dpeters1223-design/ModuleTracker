@@ -37,26 +37,27 @@ export const isAllowedMime = (mime: string) => ALLOWED.has(mime);
 export const ACCEPT_ATTR = [...ALLOWED].join(",");
 
 /**
- * Source files for an asset brief — the work itself, not a picture of it. Drive reports
- * most of these as application/octet-stream, so there is no MIME to check: the
- * extension is the only signal, and the stored type is forced to octet-stream so the
- * file can only ever be downloaded, never run or rendered.
+ * A brief's files take ANY type, so there is one place to put a .blend, a render, a
+ * spec sheet or a zip, rather than two controls split by format.
+ *
+ * That is safe only because of how they are stored and served: the type is forced to
+ * octet-stream, so serveDriveFile sends them with Content-Disposition: attachment plus
+ * nosniff and a sandbox CSP. An .html or .svg therefore downloads and can never render
+ * or run from our domain — which is the risk the allowlist above exists to prevent.
+ *
+ * The exception is the vetted image list, stored with its real type so a render still
+ * shows as a thumbnail. Note SVG is deliberately absent from IMAGE_MIME.
  */
-const SOURCE_EXT = [
-  "blend", "blend1",
-  "fbx", "obj", "mtl", "glb", "gltf", "stl", "dae", "abc", "usd", "usda", "usdc", "usdz",
-  "psd", "ai", "exr", "hdr", "tif", "tiff",
-  "py", "json", "zip", "aep", "prproj", "c4d", "ma", "mb", "spp", "sbs", "sbsar",
-];
-
 export const SOURCE_MIME = "application/octet-stream";
-export const SOURCE_ACCEPT_ATTR = SOURCE_EXT.map((e) => `.${e}`).join(",");
 
 /** The extension, lowercased and without the dot, or "" if the name has none. */
 export const fileExtension = (name: string) => (name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "");
 
-/** Whether a filename may be uploaded as a brief's source file. */
-export const isAllowedSourceName = (name: string) => SOURCE_EXT.includes(fileExtension(name));
+/**
+ * What to store a brief's file as: its real type when it is an image we already serve
+ * inline anywhere else, otherwise octet-stream so it can only be downloaded.
+ */
+export const storedSourceMime = (mime: string) => (isImageMime(mime) ? mime : SOURCE_MIME);
 
 /**
  * A single PUT with no resume, going through one Drive account, so a huge file is a

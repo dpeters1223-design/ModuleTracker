@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { ASSET_TYPE_LABELS } from "@/lib/assets";
-import { fileKind, isImageMime, formatBytes, MAX_UPLOAD_BYTES, SOURCE_ACCEPT_ATTR, isAllowedSourceName } from "@/lib/attachments";
+import { fileKind, isImageMime, formatBytes, MAX_UPLOAD_BYTES } from "@/lib/attachments";
 import { uploadToDrive } from "@/components/feature-request-attachments";
 import { saveAssetBrief } from "@/app/modules/[id]/asset-actions";
 import {
@@ -20,6 +20,7 @@ export type BriefReference = {
   label: string | null;
   url: string | null;
   driveFileId: string | null;
+  mimeType: string | null;
   isCurrent: boolean;
 };
 
@@ -243,17 +244,13 @@ function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
   const files = asset.references.filter((r) => r.driveFileId);
 
   async function upload(picked: File[]) {
-    const ok = picked.filter((f) => isAllowedSourceName(f.name));
-    const rejected = picked.filter((f) => !isAllowedSourceName(f.name));
+    const ok = picked;
     const tooBig = ok.find((f) => f.size > MAX_UPLOAD_BYTES);
     if (tooBig) {
       setError(`${tooBig.name} is ${formatBytes(tooBig.size)} — the limit is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
       return;
     }
-    if (!ok.length) {
-      setError(`${rejected[0]?.name || "That file"} isn't a source-file type (.blend, .fbx, .glb, .py, .zip…).`);
-      return;
-    }
+    if (!ok.length) return;
     setBusy(true);
     setError("");
     try {
@@ -279,32 +276,45 @@ function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
 
   return (
     <div className="space-y-2">
-      <SectionHeading hint="the work itself">Source files</SectionHeading>
+      <SectionHeading hint="the work itself, renders, anything">Files</SectionHeading>
       {files.length > 0 && (
         <ul className="space-y-1">
           {files.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-600 uppercase dark:bg-zinc-800 dark:text-zinc-300">
-                {r.label?.split(".").pop() ?? "file"}
-              </span>
+              {isImageMime(r.mimeType ?? "") ? (
+                // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
+                <img
+                  src={`/api/asset-files/${r.id}`}
+                  alt={r.label ?? "Attached image"}
+                  loading="lazy"
+                  className="h-10 w-10 shrink-0 rounded border border-zinc-300 object-cover dark:border-zinc-600"
+                />
+              ) : (
+                <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-600 uppercase dark:bg-zinc-800 dark:text-zinc-300">
+                  {r.label?.split(".").pop() ?? "file"}
+                </span>
+              )}
               <a
                 href={`/api/asset-files/${r.id}`}
                 className="min-w-0 flex-1 break-words underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100"
               >
-                {r.label ?? "Source file"}
+                {r.label ?? "File"}
               </a>
+              {/* Only a working file has a "which one do I open" question; a render doesn't. */}
               {r.isCurrent ? (
                 <span className="text-xs font-medium text-green-800 dark:text-green-400">✓ Current</span>
               ) : (
-                <button
-                  type="button"
-                  className={linkBtn}
-                  disabled={pending}
-                  title="Mark this as the file an artist should open"
-                  onClick={() => startTransition(async () => void (await setCurrentSource(moduleId, asset.id, r.id)))}
-                >
-                  Make current
-                </button>
+                !isImageMime(r.mimeType ?? "") && (
+                  <button
+                    type="button"
+                    className={linkBtn}
+                    disabled={pending}
+                    title="Mark this as the file whoever builds this asset should open"
+                    onClick={() => startTransition(async () => void (await setCurrentSource(moduleId, asset.id, r.id)))}
+                  >
+                    Make current
+                  </button>
+                )
               )}
               <button
                 type="button"
@@ -320,14 +330,15 @@ function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
       )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={secondaryBtn} disabled={busy} onClick={() => fileInput.current?.click()}>
-          Add a source file…
+          Add a file…
         </button>
-        <span className="text-xs text-zinc-500">{busy ? status : "A .blend, .fbx, .glb, a script — it downloads, it is never shown"}</span>
+        <span className="text-xs text-zinc-500">
+          {busy ? status : "Any type — a .blend, an image, a PDF, a zip. Images show; everything else downloads."}
+        </span>
         <input
           ref={fileInput}
           type="file"
           multiple
-          accept={SOURCE_ACCEPT_ATTR}
           className="hidden"
           onChange={(e) => {
             const picked = [...(e.target.files ?? [])];

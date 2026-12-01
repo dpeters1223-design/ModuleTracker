@@ -141,6 +141,7 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
       label: r.label,
       url: r.url,
       driveFileId: r.driveFileId,
+      mimeType: r.mimeType,
       isCurrent: r.isCurrent,
     })),
     images: a.attachments,

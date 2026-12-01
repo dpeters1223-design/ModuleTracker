@@ -5,7 +5,7 @@ import { changed } from "@/lib/changed";
 import { emailList, logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
-import { isAllowedSourceName, SOURCE_MIME } from "@/lib/attachments";
+import { storedSourceMime } from "@/lib/attachments";
 import {
   DriveError,
   findOrCreateRootFolder,
@@ -86,7 +86,7 @@ export async function prepareSourceUpload(
   }
 }
 
-/** Second half: check the extension and record the file against the brief. */
+/** Second half: record the uploaded file against the brief. Any type is accepted. */
 export async function registerSourceFile(
   moduleId: string,
   assetId: string,
@@ -97,19 +97,15 @@ export async function registerSourceFile(
     const name = await findAsset(moduleId, assetId);
     const meta = await getFileMeta(await getDriveOwnerToken(), fileId);
     if (!meta) return { error: "The uploaded file couldn't be found in Google Drive." };
-    // Re-checked against Drive's own filename: the browser's accept filter can be
-    // bypassed by calling this action directly.
-    if (!isAllowedSourceName(meta.name)) {
-      return { error: `${meta.name.split(".").pop() ?? "That kind of file"} files can't be added as a source file.` };
-    }
     const ref = await prisma.assetReference.create({
       data: {
         assetId,
         kind: "source",
         label: meta.name.slice(0, 200),
         driveFileId: meta.id,
-        // Never Drive's reported type: these download and must never render or run.
-        mimeType: SOURCE_MIME,
+        // Anything that isn't a vetted image becomes octet-stream, so it can only ever
+        // download — never render or run from our own domain.
+        mimeType: storedSourceMime(meta.mimeType ?? ""),
         addedById: user.id,
       },
     });
