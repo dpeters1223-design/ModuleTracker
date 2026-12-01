@@ -41,6 +41,11 @@ export type MediaRow = {
   sceneId: string | null;
   /** Every asset this item is used by — the reusable pieces serve a great many. */
   assetIds: string[];
+  /**
+   * An older version: every asset using it has since marked a different file current.
+   * Hidden from the library's default grid, and badged when shown.
+   */
+  isSuperseded?: boolean;
   /** Albums this item already belongs to (by tag or by pin). Omitted where it's not worth computing. */
   albumsIn?: { id: string; name: string }[];
   /** This item's review state within the album it's being shown inside (see `album`). */
@@ -678,6 +683,13 @@ export function MediaTile({
         ) : (
           <>
             <p className="text-sm font-medium break-words">{item.name}</p>
+            {/* Only visible when older versions are being shown on purpose, so it is a
+                label on something deliberately looked up, not a warning in the way. */}
+            {item.isSuperseded && (
+              <p className="text-xs font-medium text-amber-800 dark:text-amber-500">
+                Older version — a newer file is current on its asset
+              </p>
+            )}
             {item.description && (
               <p className="line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400" title={item.description}>
                 {item.description}

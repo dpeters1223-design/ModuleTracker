@@ -31,6 +31,7 @@ export default async function MediaPage(props: PageProps<"/media">) {
   const q = one(params.q).trim();
   const assetParam = one(params.asset);
   const view: GridView = parseView(one(params.view));
+  const showSuperseded = one(params.superseded) === "1";
 
   const where: Prisma.MediaItemWhereInput = {
     ...(tag ? { tags: { has: tag } } : {}),
@@ -45,7 +46,7 @@ export default async function MediaPage(props: PageProps<"/media">) {
       : {}),
   };
 
-  const [rows, modules, total, tagRows, albums, assetRows, membership] = await Promise.all([
+  const [rows, modules, total, tagRows, albums, assetRows, membership, currentLinks] = await Promise.all([
     prisma.mediaItem.findMany({
       where,
       orderBy: { createdAt: "desc" },
@@ -60,7 +61,7 @@ export default async function MediaPage(props: PageProps<"/media">) {
         createdAt: true,
         moduleId: true,
         sceneId: true,
-        assetLinks: { select: { assetId: true }, orderBy: { addedAt: "asc" } },
+        assetLinks: { select: { assetId: true, isCurrent: true }, orderBy: { addedAt: "asc" } },
         module: { select: { number: true, name: true } },
         addedBy: { select: { name: true, email: true } },
       },
@@ -73,10 +74,25 @@ export default async function MediaPage(props: PageProps<"/media">) {
     prisma.mediaAlbum.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.moduleAsset.findMany({ select: { id: true, moduleId: true, name: true }, orderBy: { order: "asc" } }),
     mediaAlbumMembership(),
+    // Which assets have settled on a current file. Only those can supersede anything:
+    // an asset nobody has chosen for yet hasn't replaced its older files, it just has
+    // several, and hiding them would be hiding the only copies there are.
+    prisma.assetMedia.findMany({ where: { isCurrent: true }, select: { assetId: true } }),
   ]);
+  const assetsWithCurrent = new Set(currentLinks.map((l) => l.assetId));
+
+  /**
+   * Superseded = this is an older version, everywhere it is used. An item shared across
+   * assets can be the current pick on one and an old draft on another, and while it is
+   * still current somewhere it belongs in the default view.
+   */
+  const superseded = (links: { assetId: string; isCurrent: boolean }[]) =>
+    links.length > 0 &&
+    !links.some((l) => l.isCurrent) &&
+    links.every((l) => assetsWithCurrent.has(l.assetId));
 
   const knownTags = [...new Set(tagRows.flatMap((r) => r.tags))].sort();
-  const items: MediaRow[] = rows.map((r) => ({
+  const allItems: MediaRow[] = rows.map((r) => ({
     id: r.id,
     name: r.name,
     description: r.description,
@@ -91,7 +107,12 @@ export default async function MediaPage(props: PageProps<"/media">) {
     sceneId: r.sceneId,
     assetIds: r.assetLinks.map((l) => l.assetId),
     albumsIn: membership.get(r.id) ?? [],
+    isSuperseded: superseded(r.assetLinks),
   }));
+  // The library reads as the current state of every asset; older versions are still
+  // there, one click away, rather than three of everything in the default grid.
+  const supersededCount = allItems.filter((i) => i.isSuperseded).length;
+  const items = showSuperseded ? allItems : allItems.filter((i) => !i.isSuperseded);
   const moduleOptions: ModuleOption[] = modules.map((m) => ({ id: m.id, label: moduleTitle(m) }));
   const assetOptions: AssetOption[] = assetRows;
   const initialAsset = assetParam ? assetOptions.find((a) => a.id === assetParam) : undefined;
@@ -104,9 +125,22 @@ export default async function MediaPage(props: PageProps<"/media">) {
     if (tag) qs.set("tag", tag);
     if (moduleId) qs.set("module", moduleId);
     if (v !== "large") qs.set("view", v);
+    if (showSuperseded) qs.set("superseded", "1");
     const s = qs.toString();
     return `/media${s ? `?${s}` : ""}`;
   };
+
+  // Same filters, older versions shown or hidden.
+  const supersededHref = (() => {
+    const qs = new URLSearchParams();
+    if (q) qs.set("q", q);
+    if (tag) qs.set("tag", tag);
+    if (moduleId) qs.set("module", moduleId);
+    if (view !== "large") qs.set("view", view);
+    if (!showSuperseded) qs.set("superseded", "1");
+    const s = qs.toString();
+    return `/media${s ? `?${s}` : ""}`;
+  })();
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
@@ -118,6 +152,16 @@ export default async function MediaPage(props: PageProps<"/media">) {
             {filtered && ` of ${total}`}
             {tag && ` tagged “${tag}”`}
           </p>
+          {(supersededCount > 0 || showSuperseded) && (
+            <p className="mt-0.5 text-sm text-zinc-500">
+              {showSuperseded
+                ? "Showing older versions as well."
+                : `${supersededCount} older version${supersededCount === 1 ? "" : "s"} hidden — a newer file is marked current on the asset.`}{" "}
+              <Link href={supersededHref} className="underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100">
+                {showSuperseded ? "Hide them" : "Show them"}
+              </Link>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ViewToggle view={view} hrefFor={viewHref} />
