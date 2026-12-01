@@ -6,13 +6,13 @@ import { ASSET_TYPE_LABELS } from "@/lib/assets";
 import { fileKind, isImageMime, formatBytes, MAX_UPLOAD_BYTES } from "@/lib/attachments";
 import { uploadToDrive } from "@/components/feature-request-attachments";
 import { saveAssetBrief } from "@/app/modules/[id]/asset-actions";
+import { addReferenceLink, removeReference } from "@/app/modules/[id]/reference-actions";
 import {
-  addReferenceLink,
-  prepareSourceUpload,
-  registerSourceFile,
-  removeReference,
-  setCurrentSource,
-} from "@/app/modules/[id]/reference-actions";
+  prepareMediaUpload,
+  registerAssetFile,
+  setCurrentAssetMedia,
+  unlinkAssetMedia,
+} from "@/app/media/media-actions";
 
 export type BriefReference = {
   id: string;
@@ -24,7 +24,15 @@ export type BriefReference = {
   isCurrent: boolean;
 };
 
-export type BriefMedia = { id: string; name: string; mimeType: string | null; hasFile: boolean; url: string | null };
+export type BriefMedia = {
+  id: string;
+  name: string;
+  mimeType: string | null;
+  hasFile: boolean;
+  url: string | null;
+  /** The one to use for THIS asset — the flag lives on the link, not the file. */
+  isCurrent: boolean;
+};
 
 export type BriefAsset = {
   id: string;
@@ -234,37 +242,42 @@ function ReferenceLinks({ moduleId, asset }: { moduleId: string; asset: BriefAss
   );
 }
 
-/** Source files: the work itself — a .blend, an .fbx, a script. */
-function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset }) {
+/**
+ * Every file for this asset, in one list: Tom's .blend, Jay's latest edit, a render, a
+ * marked-up photo. They are media library items filed under this asset, so the brief and
+ * the library are the same set of files rather than two piles that drift apart — which is
+ * exactly what happened when the brief kept its own.
+ */
+function AssetFiles({ asset }: { asset: BriefAsset }) {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, startTransition] = useTransition();
   const fileInput = useRef<HTMLInputElement>(null);
-  const files = asset.references.filter((r) => r.driveFileId);
+  // The current one first; the rest newest-last, so the history reads in order.
+  const files = [...asset.media].sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
 
   async function upload(picked: File[]) {
-    const ok = picked;
-    const tooBig = ok.find((f) => f.size > MAX_UPLOAD_BYTES);
+    const tooBig = picked.find((f) => f.size > MAX_UPLOAD_BYTES);
     if (tooBig) {
       setError(`${tooBig.name} is ${formatBytes(tooBig.size)} — the limit is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
       return;
     }
-    if (!ok.length) return;
+    if (!picked.length) return;
     setBusy(true);
     setError("");
     try {
-      const prep = await prepareSourceUpload(moduleId, asset.id);
-      if (prep.error || !prep.accessToken) throw new Error(prep.error ?? "Couldn't start the upload.");
-      for (const file of ok) {
+      const prep = await prepareMediaUpload();
+      if (prep.errors?.length || !prep.accessToken) throw new Error(prep.errors?.[0] ?? "Couldn't start the upload.");
+      for (const file of picked) {
         setStatus(`Uploading ${file.name}…`);
         const fileId = await uploadToDrive(
           file,
           { accessToken: prep.accessToken, folderId: prep.folderId },
           (fraction) => setStatus(`Uploading ${file.name}… ${Math.round(fraction * 100)}%`)
         );
-        const res = await registerSourceFile(moduleId, asset.id, fileId);
-        if (res.error) throw new Error(res.error);
+        const res = await registerAssetFile(asset.id, fileId, null);
+        if (res.errors?.length) throw new Error(res.errors[0]);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -276,65 +289,77 @@ function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
 
   return (
     <div className="space-y-2">
-      <SectionHeading hint="the work itself, renders, anything">Files</SectionHeading>
+      <SectionHeading hint="the work itself, renders, anything — newest beside the old, not instead of it">
+        Files
+      </SectionHeading>
       {files.length > 0 && (
         <ul className="space-y-1">
-          {files.map((r) => (
-            <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
-              {isImageMime(r.mimeType ?? "") ? (
-                // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
-                <img
-                  src={`/api/asset-files/${r.id}`}
-                  alt={r.label ?? "Attached image"}
-                  loading="lazy"
-                  className="h-10 w-10 shrink-0 rounded border border-zinc-300 object-cover dark:border-zinc-600"
-                />
-              ) : (
-                <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-600 uppercase dark:bg-zinc-800 dark:text-zinc-300">
-                  {r.label?.split(".").pop() ?? "file"}
-                </span>
-              )}
-              <a
-                href={`/api/asset-files/${r.id}`}
-                className="min-w-0 flex-1 break-words underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100"
-              >
-                {r.label ?? "File"}
-              </a>
-              {/* Only a working file has a "which one do I open" question; a render doesn't. */}
-              {r.isCurrent ? (
-                <span className="text-xs font-medium text-green-800 dark:text-green-400">✓ Current</span>
-              ) : (
-                !isImageMime(r.mimeType ?? "") && (
+          {files.map((m) => {
+            const href = m.url ?? `/api/media/${m.id}`;
+            const image = m.hasFile && isImageMime(m.mimeType ?? "");
+            return (
+              <li key={m.id} className="flex flex-wrap items-center gap-2 text-sm">
+                {image ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
+                  <img
+                    src={`/api/media/${m.id}?thumb=1`}
+                    alt={m.name}
+                    loading="lazy"
+                    className="h-10 w-10 shrink-0 rounded border border-zinc-300 object-cover dark:border-zinc-600"
+                  />
+                ) : (
+                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-zinc-600 uppercase dark:bg-zinc-800 dark:text-zinc-300">
+                    {m.url ? "Link" : fileKind(m.mimeType ?? "")}
+                  </span>
+                )}
+                <a
+                  href={href}
+                  target={m.url ? "_blank" : undefined}
+                  rel={m.url ? "noopener noreferrer" : undefined}
+                  className="min-w-0 flex-1 break-words underline underline-offset-2 hover:text-zinc-900 dark:hover:text-zinc-100"
+                >
+                  {m.name}
+                </a>
+                {/* Every file gets this, renders included: once an asset has been revised,
+                    "which of these is the one we're going with" applies to a reference
+                    image just as much as to a .blend. */}
+                {m.isCurrent ? (
+                  <span className="rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/40 dark:text-green-400">
+                    ✓ Current
+                  </span>
+                ) : (
                   <button
                     type="button"
                     className={linkBtn}
                     disabled={pending}
-                    title="Mark this as the file whoever builds this asset should open"
-                    onClick={() => startTransition(async () => void (await setCurrentSource(moduleId, asset.id, r.id)))}
+                    title="Mark this as the file whoever builds this asset should use"
+                    onClick={() => startTransition(async () => void (await setCurrentAssetMedia(asset.id, m.id)))}
                   >
                     Make current
                   </button>
-                )
-              )}
-              <button
-                type="button"
-                className={linkBtn}
-                disabled={pending}
-                onClick={() => startTransition(async () => void (await removeReference(moduleId, r.id)))}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
+                )}
+                {/* Unlink, not delete: the file may well be in use on other assets. */}
+                <button
+                  type="button"
+                  className={linkBtn}
+                  disabled={pending}
+                  title="Take this file off this asset. It stays in the library and on any other asset using it."
+                  onClick={() => startTransition(async () => void (await unlinkAssetMedia(m.id, asset.id)))}
+                >
+                  Unlink
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className={secondaryBtn} disabled={busy} onClick={() => fileInput.current?.click()}>
           Add a file…
         </button>
-        <span className="text-xs text-zinc-500">
-          {busy ? status : "Any type — a .blend, an image, a PDF, a zip. Images show; everything else downloads."}
-        </span>
+        <Link href={`/media?asset=${asset.id}`} className={linkBtn}>
+          Or link one already in the library
+        </Link>
         <input
           ref={fileInput}
           type="file"
@@ -347,6 +372,9 @@ function SourceFiles({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
           }}
         />
       </div>
+      <p className="text-xs text-zinc-500">
+        {busy ? status : "Any type — a .blend, an image, a PDF, a zip. Images show; everything else downloads."}
+      </p>
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
           {error}
@@ -424,47 +452,7 @@ export function AssetBriefPanel({
           )}
 
           <ReferenceLinks moduleId={moduleId} asset={asset} />
-          <SourceFiles moduleId={moduleId} asset={asset} />
-
-          <div className="space-y-2">
-            <SectionHeading hint="filed under this asset in the library">Media</SectionHeading>
-            {asset.media.length === 0 ? (
-              <p className="text-sm text-zinc-500">
-                Nothing yet.{" "}
-                <Link href={`/media?asset=${asset.id}`} className="underline underline-offset-2">
-                  Add it in the media library
-                </Link>
-                .
-              </p>
-            ) : (
-              <ul className="flex flex-wrap gap-2">
-                {asset.media.map((m) => {
-                  const href = m.url ?? `/api/media/${m.id}`;
-                  const image = m.hasFile && isImageMime(m.mimeType ?? "");
-                  return (
-                    <li key={m.id}>
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={m.name}
-                        className="block overflow-hidden rounded-md border border-teal/50 dark:border-teal/40"
-                      >
-                        {image ? (
-                          // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
-                          <img src={`/api/media/${m.id}?thumb=1`} alt={m.name} loading="lazy" className="h-20 w-20 object-cover" />
-                        ) : (
-                          <span className="flex h-20 w-20 items-center justify-center bg-teal-light text-[10px] font-semibold tracking-wide text-brand uppercase dark:bg-teal/20 dark:text-teal-light">
-                            {m.url ? "Link" : fileKind(m.mimeType ?? "")}
-                          </span>
-                        )}
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+          <AssetFiles asset={asset} />
 
           {asset.notes && (
             <div className="space-y-2">

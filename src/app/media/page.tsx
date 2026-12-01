@@ -60,7 +60,7 @@ export default async function MediaPage(props: PageProps<"/media">) {
         createdAt: true,
         moduleId: true,
         sceneId: true,
-        assetId: true,
+        assetLinks: { select: { assetId: true }, orderBy: { addedAt: "asc" } },
         module: { select: { number: true, name: true } },
         addedBy: { select: { name: true, email: true } },
       },
@@ -89,7 +89,7 @@ export default async function MediaPage(props: PageProps<"/media">) {
     moduleId: r.moduleId,
     moduleLabel: r.module ? moduleTitle(r.module) : null,
     sceneId: r.sceneId,
-    assetId: r.assetId,
+    assetIds: r.assetLinks.map((l) => l.assetId),
     albumsIn: membership.get(r.id) ?? [],
   }));
   const moduleOptions: ModuleOption[] = modules.map((m) => ({ id: m.id, label: moduleTitle(m) }));

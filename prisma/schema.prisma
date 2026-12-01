@@ -434,8 +434,11 @@ model MediaItem {
   url         String?
 
   /// All optional: a media item can belong to nothing.
-  moduleId  String?
-  sceneId   String?
+  moduleId String?
+  sceneId  String?
+  /// Superseded by `assetLinks`, which lets one item serve several assets. Still here
+  /// only so the deployed build keeps working while this change rolls out; nothing
+  /// reads it any more, and a follow-up migration drops it.
   assetId   String?
   addedById String?
   createdAt DateTime @default(now())
@@ -444,6 +447,7 @@ model MediaItem {
   module          Module?          @relation(fields: [moduleId], references: [id], onDelete: SetNull)
   scene           Scene?           @relation(fields: [sceneId], references: [id], onDelete: SetNull)
   asset           ModuleAsset?     @relation(fields: [assetId], references: [id], onDelete: SetNull)
+  assetLinks      AssetMedia[]
   addedBy         User?            @relation(fields: [addedById], references: [id], onDelete: SetNull)
   albums          MediaAlbumItem[]
   reviews         MediaReview[]
@@ -609,6 +613,7 @@ model ModuleAsset {
   references      AssetReference[]
   attachments     TaskAttachment[]
   mediaItems      MediaItem[]
+  mediaLinks      AssetMedia[]
   dependencyNodes DependencyNode[]
 
   @@index([moduleId])
@@ -629,6 +634,29 @@ model SceneAsset {
   @@id([sceneId, assetId])
   @@index([assetId])
   @@map("scene_assets")
+}
+
+/// Which assets a piece of media is used for. Many-to-many because the UI kit is full
+/// of pieces that get reused — one white circle outline serves a dozen assets — and a
+/// single foreign key on the item silently MOVED the link to the newest asset instead
+/// of adding one, losing the earlier link without saying so.
+model AssetMedia {
+  assetId String
+  mediaId String
+  /// The file to use FOR THIS ASSET. Assets get revised, so a newer edit lands beside
+  /// the old one and the old one stays as history rather than being deleted. The flag
+  /// is on the link and not on the item because a shared graphic can be the current
+  /// choice on one asset while it is superseded on another.
+  isCurrent Boolean  @default(false)
+  order     Int      @default(0)
+  addedAt   DateTime @default(now())
+
+  asset ModuleAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  media MediaItem   @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@id([assetId, mediaId])
+  @@index([mediaId])
+  @@map("asset_media")
 }
 
 /// What a brief points at. A `reference` is an input (what it should look like);

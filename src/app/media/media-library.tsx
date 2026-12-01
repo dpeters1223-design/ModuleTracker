@@ -38,7 +38,8 @@ export type MediaRow = {
   moduleId: string | null;
   moduleLabel: string | null;
   sceneId: string | null;
-  assetId: string | null;
+  /** Every asset this item is used by — the reusable pieces serve a great many. */
+  assetIds: string[];
   /** Albums this item already belongs to (by tag or by pin). Omitted where it's not worth computing. */
   albumsIn?: { id: string; name: string }[];
   /** This item's review state within the album it's being shown inside (see `album`). */
@@ -304,7 +305,7 @@ function Fields({
             }
           }}
         >
-          <option value="">{value.moduleId ? "Not a specific asset" : "Pick a module first"}</option>
+          <option value="">{value.moduleId ? "Link to an asset…" : "Pick a module first"}</option>
           {assetsInModule.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
@@ -394,7 +395,10 @@ export function MediaTile({
     tags: item.tags,
     moduleId: item.moduleId ?? "",
     sceneId: item.sceneId ?? "",
-    assetId: item.assetId ?? "",
+    // Starts blank on purpose: the picker ADDS an asset link, so pre-filling it with one
+    // the item already has would read as "this is the asset", which stopped being true
+    // once an item could serve several.
+    assetId: "",
   });
   const [errors, setErrors] = useState<string[]>([]);
   const [pending, startTransition] = useTransition();
@@ -907,7 +911,8 @@ export function MediaLibrary({
               }
               return pickMatches.map((i) => {
                 const pickImage = i.hasFile && isImageMime(i.mimeType ?? "");
-                const elsewhere = i.assetId && i.assetId !== initialAsset.id;
+                const already = i.assetIds.includes(initialAsset.id);
+                const alsoUsedBy = i.assetIds.filter((id) => id !== initialAsset.id).length;
                 return (
                   <li key={i.id} className="flex items-center gap-3 p-2">
                     <span className="block h-10 w-10 shrink-0 overflow-hidden rounded border border-zinc-300 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900">
@@ -923,26 +928,28 @@ export function MediaLibrary({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm">{i.name}</p>
                       <p className="truncate text-xs text-zinc-500">
-                        {elsewhere ? "Already linked to another asset" : (i.moduleLabel ?? "No module")}
+                        {/* No warning about other assets any more: being used by several is
+                            the normal state of a reusable graphic, and attaching adds a
+                            link rather than moving the one it had. */}
+                        {alsoUsedBy > 0
+                          ? `Also used by ${alsoUsedBy} other asset${alsoUsedBy === 1 ? "" : "s"}`
+                          : (i.moduleLabel ?? "No module")}
                       </p>
                     </div>
                     <button
                       type="button"
                       className={secondaryBtn}
-                      disabled={pending}
-                      onClick={() => {
-                        if (elsewhere && !confirm(`"${i.name}" is already linked to another asset. Move it to ${initialAsset.name}?`)) {
-                          return;
-                        }
+                      disabled={pending || already}
+                      onClick={() =>
                         startTransition(async () => {
                           const res = await attachExistingMedia(i.id, initialAsset.id);
                           if (res.errors?.length) return setErrors(res.errors);
                           setErrors([]);
                           setAdding(null);
-                        });
-                      }}
+                        })
+                      }
                     >
-                      Attach
+                      {already ? "Attached" : "Attach"}
                     </button>
                   </li>
                 );

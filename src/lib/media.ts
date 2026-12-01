@@ -29,7 +29,7 @@ export const MEDIA_ROW_SELECT = {
   createdAt: true,
   moduleId: true,
   sceneId: true,
-  assetId: true,
+  assetLinks: { select: { assetId: true }, orderBy: { addedAt: "asc" } },
   module: { select: { number: true, name: true } },
   addedBy: { select: { name: true, email: true } },
 } satisfies Prisma.MediaItemSelect;
@@ -50,7 +50,7 @@ export function toMediaRow(r: MediaRecord): MediaRow {
     moduleId: r.moduleId,
     moduleLabel: r.module ? moduleTitle(r.module) : null,
     sceneId: r.sceneId,
-    assetId: r.assetId,
+    assetIds: r.assetLinks.map((l) => l.assetId),
   };
 }
 

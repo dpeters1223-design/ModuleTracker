@@ -114,10 +114,17 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
     }),
     listAlbums({ moduleId: mod.id }),
     // Media library items linked to one of this module's assets — the asset's own
-    // picture, as opposed to the module-wide albums above.
-    prisma.mediaItem.findMany({
-      where: { moduleId: mod.id, assetId: { not: null } },
-      select: { id: true, name: true, mimeType: true, driveFileId: true, url: true, assetId: true },
+    // picture, as opposed to the module-wide albums above. Queried through the links
+    // rather than by module, because a shared piece of the UI kit is filed under
+    // whichever module first used it and would otherwise vanish from the rest.
+    prisma.assetMedia.findMany({
+      where: { asset: { moduleId: mod.id } },
+      orderBy: [{ order: "asc" }, { addedAt: "asc" }],
+      select: {
+        assetId: true,
+        isCurrent: true,
+        media: { select: { id: true, name: true, mimeType: true, driveFileId: true, url: true } },
+      },
     }),
     getFeedbackRows({ task: { moduleId: mod.id } }, user.id),
     showDependencyGraph ? getDependencyGraph(mod.id) : Promise.resolve(null),
@@ -144,10 +151,16 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
       mimeType: r.mimeType,
       isCurrent: r.isCurrent,
     })),
-    images: a.attachments,
     media: mediaByAsset
-      .filter((m) => m.assetId === a.id)
-      .map((m) => ({ id: m.id, name: m.name, mimeType: m.mimeType, hasFile: Boolean(m.driveFileId), url: m.url })),
+      .filter((l) => l.assetId === a.id)
+      .map((l) => ({
+        id: l.media.id,
+        name: l.media.name,
+        mimeType: l.media.mimeType,
+        hasFile: Boolean(l.media.driveFileId),
+        url: l.media.url,
+        isCurrent: l.isCurrent,
+      })),
   }));
   const listedKeys = new Set(assetRecords.map((a) => a.sourceKey));
   const assetsFromScenes = sceneAssetCandidates(mod.scenes).filter((c) => !listedKeys.has(c.sourceKey)).length;

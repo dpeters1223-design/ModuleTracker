@@ -5,7 +5,6 @@ import Link from "next/link";
 import type { AssetStatus } from "@prisma/client";
 import { ASSET_TYPE_LABELS, ASSET_TYPES, isInHand } from "@/lib/assets";
 import { fileKind, isImageMime } from "@/lib/attachments";
-import { AttachImagePanel, TaskImages, type TaskImage } from "@/components/task-images";
 import { OwnerPicker } from "@/components/owner-picker";
 import { AssetBriefPanel, type BriefReference } from "@/components/asset-brief-panel";
 import {
@@ -18,11 +17,18 @@ import {
   type AssetResult,
 } from "./asset-actions";
 
-/** A media-library item linked to this asset (via its Asset field on the item). */
-export type LinkedMedia = { id: string; name: string; mimeType: string | null; hasFile: boolean; url: string | null };
+/** A media-library item linked to this asset. One item can be linked to many assets. */
+export type LinkedMedia = {
+  id: string;
+  name: string;
+  mimeType: string | null;
+  hasFile: boolean;
+  url: string | null;
+  /** Whether it is the current choice for THIS asset. */
+  isCurrent: boolean;
+};
 export type AssetRow = AssetInput & {
   id: string;
-  images: TaskImage[];
   media: LinkedMedia[];
   brief: string;
   briefUpdatedAt: string | null;
@@ -219,7 +225,6 @@ function AssetLine({
   onEdit: () => void;
   onOpenBrief: () => void;
 }) {
-  const [attaching, setAttaching] = useState(false);
   const [pending, startTransition] = useTransition();
   const briefed = Boolean(asset.brief.trim());
   return (
@@ -259,20 +264,23 @@ function AssetLine({
           )}
         </p>
         {asset.notes && <p className="mt-1 whitespace-pre-wrap text-xs text-zinc-600 dark:text-zinc-400">{asset.notes}</p>}
-        <TaskImages moduleId={moduleId} images={asset.images} />
         {asset.media.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-2">
             {asset.media.map((m) => {
               const href = m.url ?? `/api/media/${m.id}`;
               const image = m.hasFile && isImageMime(m.mimeType ?? "");
               return (
-                <li key={m.id}>
+                <li key={m.id} className="relative">
                   <a
                     href={href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title={`${m.name} — from the media library`}
-                    className="block overflow-hidden rounded-md border border-teal/50 dark:border-teal/40"
+                    title={`${m.name}${m.isCurrent ? " — the current file for this asset" : ""}`}
+                    className={`block overflow-hidden rounded-md border ${
+                      m.isCurrent
+                        ? "border-green-600 ring-2 ring-green-600/40 dark:border-green-500"
+                        : "border-teal/50 dark:border-teal/40"
+                    }`}
                   >
                     {image ? (
                       // eslint-disable-next-line @next/next/no-img-element -- served by our own signed-in route
@@ -288,22 +296,25 @@ function AssetLine({
                       </span>
                     )}
                   </a>
+                  {/* Marked on the thumbnail itself, so which version is current is
+                      readable from the asset list without opening the brief. */}
+                  {m.isCurrent && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 rounded-full bg-green-600 px-1 text-[9px] font-bold text-white">
+                      ✓
+                    </span>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
-        {attaching && (
-          <AttachImagePanel moduleId={moduleId} target={{ kind: "asset", id: asset.id }} onDone={() => setAttaching(false)} />
-        )}
       </div>
       <div className="ml-auto flex gap-3 sm:ml-0">
+        {/* Files are added from the brief now — one place, so a file and the brief it
+            belongs to can't end up in two lists that don't know about each other. */}
         <Link href={`/media?asset=${asset.id}`} className={linkBtn} title="Open the media library, pre-filled for this asset">
           Media library
         </Link>
-        <button type="button" className={linkBtn} onClick={() => setAttaching(true)}>
-          Attach file
-        </button>
         <button type="button" className={linkBtn} onClick={onEdit}>
           Edit
         </button>
