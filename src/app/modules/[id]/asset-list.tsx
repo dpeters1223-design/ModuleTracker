@@ -343,6 +343,8 @@ export function AssetList({
   scenes,
   owners,
   fromScenes,
+  mentionNames = [],
+  openBriefFor,
 }: {
   moduleId: string;
   assets: AssetRow[];
@@ -350,10 +352,16 @@ export function AssetList({
   owners: string[];
   /** How many assets the scenes call for that aren't listed yet. */
   fromScenes: number;
+  /** Team names the brief's "@" menu offers. */
+  mentionNames?: string[];
+  /** ?asset=<id> on the URL — an @mention links straight to that asset's brief. */
+  openBriefFor?: string | null;
 }) {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [briefId, setBriefId] = useState<string | null>(null);
+  const [briefId, setBriefId] = useState<string | null>(
+    openBriefFor && assets.some((a) => a.id === openBriefFor) ? openBriefFor : null
+  );
   const [pending, startTransition] = useTransition();
   const [note, setNote] = useState("");
 
@@ -475,6 +483,7 @@ export function AssetList({
 
       {briefAsset && (
         <AssetBriefPanel
+          mentionNames={mentionNames}
           moduleId={moduleId}
           onClose={() => setBriefId(null)}
           asset={{

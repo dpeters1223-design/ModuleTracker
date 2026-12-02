@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ASSET_TYPE_LABELS } from "@/lib/assets";
 import { fileKind, isImageMime, formatBytes, MAX_UPLOAD_BYTES } from "@/lib/attachments";
 import { uploadToDrive } from "@/components/feature-request-attachments";
+import { MentionTextarea, withMentions } from "@/components/mention-textarea";
 import { saveAssetBrief } from "@/app/modules/[id]/asset-actions";
 import { addReferenceLink, removeReference } from "@/app/modules/[id]/reference-actions";
 import {
@@ -69,7 +70,15 @@ function SectionHeading({ children, hint }: { children: React.ReactNode; hint?: 
 }
 
 /** The brief body: what the asset is, written by whoever knows the subject. */
-function BriefEditor({ moduleId, asset }: { moduleId: string; asset: BriefAsset }) {
+function BriefEditor({
+  moduleId,
+  asset,
+  mentionNames,
+}: {
+  moduleId: string;
+  asset: BriefAsset;
+  mentionNames: string[];
+}) {
   const [text, setText] = useState(asset.brief);
   const [editing, setEditing] = useState(!asset.brief);
   const [error, setError] = useState("");
@@ -78,7 +87,9 @@ function BriefEditor({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
   if (!editing) {
     return (
       <div className="space-y-2">
-        <p className="whitespace-pre-wrap text-sm text-zinc-800 dark:text-zinc-200">{text}</p>
+        <p className="whitespace-pre-wrap text-sm text-zinc-800 dark:text-zinc-200">
+          {withMentions(text, mentionNames)}
+        </p>
         <div className="flex items-center gap-3">
           <button type="button" className={linkBtn} onClick={() => setEditing(true)}>
             Edit brief
@@ -96,17 +107,20 @@ function BriefEditor({ moduleId, asset }: { moduleId: string; asset: BriefAsset 
 
   return (
     <div className="space-y-2">
-      <textarea
-        className={`${inputCls} min-h-40`}
+      <MentionTextarea
+        value={text}
+        onChange={setText}
+        names={mentionNames}
+        label="Brief"
+        rows="min-h-40"
+        autoFocus
         placeholder={
           "What is this asset, and what does whoever builds it need to know?\n\n" +
           "• What it shows and why the learner is looking at it\n" +
           "• Dimensions, labels, colours, anything that must be accurate\n" +
           "• What it must NOT imply"
         }
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        autoFocus
+        hint="Type @ to pull someone in — they're messaged only when their name is first added, not on every save."
       />
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
@@ -391,10 +405,13 @@ function AssetFiles({ asset }: { asset: BriefAsset }) {
 export function AssetBriefPanel({
   moduleId,
   asset,
+  mentionNames = [],
   onClose,
 }: {
   moduleId: string;
   asset: BriefAsset;
+  /** Team names the "@" menu offers. */
+  mentionNames?: string[];
   onClose: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -433,7 +450,7 @@ export function AssetBriefPanel({
         </div>
 
         <div className="space-y-6 px-5 py-5">
-          <BriefEditor moduleId={moduleId} asset={asset} />
+          <BriefEditor moduleId={moduleId} asset={asset} mentionNames={mentionNames} />
 
           {asset.scenes.length > 0 && (
             <div className="space-y-2">

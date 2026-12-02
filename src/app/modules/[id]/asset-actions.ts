@@ -3,6 +3,8 @@
 import type { AssetStatus, AssetType, Prisma } from "@prisma/client";
 import { changed } from "@/lib/changed";
 import { logActivity } from "@/lib/activity";
+import { notifyMentions, parseMentions } from "@/lib/mentions";
+import { appUrl } from "@/lib/slack";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import { ASSET_STATUS_LABELS, ASSET_TYPE_LABELS } from "@/lib/assets";
@@ -127,13 +129,41 @@ export async function saveAssetBrief(moduleId: string, assetId: string, brief: s
   const user = await requireUser();
   const text = typeof brief === "string" ? brief.trim() : "";
   if (text.length > 20000) return { errors: ["That brief is too long."] };
-  return changeAsset(
+
+  // A brief is edited over and over, unlike a comment, and a name written into one tends
+  // to stay there. So only people whose mention is NEW in this save are notified —
+  // otherwise fixing a typo would ping everyone named in the brief all over again.
+  const [me, previous] = await Promise.all([
+    prisma.user.findUnique({ where: { id: user.id }, select: { name: true } }),
+    prisma.moduleAsset.findFirst({ where: { id: assetId, moduleId }, select: { brief: true, name: true } }),
+  ]);
+  const [nowMentioned, alreadyMentioned] = await Promise.all([
+    parseMentions(text),
+    parseMentions(previous?.brief ?? ""),
+  ]);
+  const known = new Set(alreadyMentioned.map((m) => m.userId));
+  const fresh = nowMentioned.filter((m) => !known.has(m.userId));
+
+  const result = await changeAsset(
     moduleId,
     assetId,
     { brief: text || null, briefUpdatedAt: new Date(), briefUpdatedBy: { connect: { id: user.id } } },
     "asset.brief",
     (_, a) => `${text ? "Updated" : "Cleared"} the brief for "${a.name}"`
   );
+  if (result.errors?.length) return result;
+
+  if (fresh.length) {
+    notifyMentions(
+      fresh,
+      { id: user.id, name: me?.name ?? user.email },
+      `Brief for "${previous?.name ?? "an asset"}":\n${text}`,
+      // Opens the module page with this asset's brief already showing, so a mention
+      // lands on the asset rather than halfway down a long list.
+      appUrl(`/modules/${moduleId}?asset=${assetId}`)
+    );
+  }
+  return result;
 }
 
 /** One-click status change: Needed → Requested → Received → In Uptale. */

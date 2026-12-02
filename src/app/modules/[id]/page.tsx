@@ -46,7 +46,9 @@ function Lines({ text }: { text: string | null }) {
 
 export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]">) {
   const { id } = await props.params;
-  const { submitted, saved, tasks: tasksView } = await props.searchParams;
+  const { submitted, saved, tasks: tasksView, asset: assetParam } = await props.searchParams;
+  // ?asset=<id> comes from an @mention's link, and opens that asset's brief on arrival.
+  const openBriefFor = Array.isArray(assetParam) ? assetParam[0] : assetParam;
   const taskBoard = tasksView === "board";
   const taskTimeline = tasksView === "timeline";
   const mod = await getModule(id);
@@ -344,6 +346,8 @@ export default async function ModuleOverviewPage(props: PageProps<"/modules/[id]
           scenes={sceneOptions}
           owners={owners}
           fromScenes={assetsFromScenes}
+          mentionNames={teamNames()}
+          openBriefFor={openBriefFor ?? null}
         />
       </section>
 
